@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PFC 交换网络模拟器</title>
+<style>
+:root{
+  --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --border:#2d333b;
+  --txt:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950;
+  --warn:#d29922; --bad:#f85149; --purple:#bc8cff; --cyan:#39c5cf;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);
+  font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--panel);
+  border-bottom:1px solid var(--border);flex-wrap:wrap}
+header h1{font-size:16px;margin:0;font-weight:600}
+.ctrl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+select,button,input{background:var(--panel2);color:var(--txt);border:1px solid var(--border);
+  border-radius:6px;padding:5px 10px;font-size:13px}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
+main{display:grid;grid-template-columns:1.35fr 1fr;grid-template-rows:auto auto;gap:12px;padding:12px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px;min-width:0}
+.card h2{font-size:13px;margin:0 0 10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;
+  display:flex;justify-content:space-between;align-items:center}
+.full{grid-column:1 / -1}
+canvas{width:100%;display:block;border-radius:8px;background:#0a0e14}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.metric{background:var(--panel2);border-radius:8px;padding:8px 10px}
+.metric .v{font-size:18px;font-weight:600}
+.metric .k{color:var(--muted);font-size:11px}
+.good{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)} .acc{color:var(--accent)} .pur{color:var(--purple)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:4px 6px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}
+th{color:var(--muted);font-weight:500;position:sticky;top:0;background:var(--panel)}
+.scroll{max-height:280px;overflow:auto}
+.bar{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden;min-width:70px;display:inline-block;vertical-align:middle}
+.bar>i{display:block;height:100%;background:var(--accent)}
+.bar.lossy>i{background:var(--cyan)}
+.tag{display:inline-block;padding:1px 6px;border-radius:10px;font-size:11px}
+.tag.paused{background:#3d2c0a;color:var(--warn)}
+.tag.blocked{background:#3d1418;color:var(--bad)}
+.tag.isolated{background:#2d0f12;color:var(--bad);border:1px solid var(--bad)}
+.tag.ok{background:#0d2818;color:var(--ok)}
+.tag.lossless{background:#16263f;color:var(--accent)}
+.tag.lossy{background:#102a2c;color:var(--cyan)}
+.events{font-family:ui-monospace,Menlo,monospace;font-size:11px;max-height:240px;overflow:auto}
+.ev{padding:2px 4px;border-bottom:1px solid var(--border);display:flex;gap:8px}
+.ev .tk{color:var(--muted);min-width:70px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:6px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:middle}
+#toast{position:fixed;bottom:16px;right:16px;background:var(--panel2);border:1px solid var(--border);
+  border-radius:8px;padding:10px 14px;display:none;max-width:340px}
+.pill{font-size:11px;padding:2px 8px;border-radius:10px;background:var(--panel2);border:1px solid var(--border)}
+.small{font-size:11px;color:var(--muted)}
+details summary{cursor:pointer;color:var(--muted);margin:6px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>🐟 PFC 按优先级暂停 · 交换网络模拟器</h1>
+  <div class="ctrl">
+    <label class="small">场景
+      <select id="scenario"></select>
+    </label>
+    <label class="small">缓冲配置
+      <select id="profile"></select>
+    </label>
+    <label class="small">种子 <input id="seed" type="number" value="42" style="width:80px"></label>
+    <button id="apply" class="primary">应用并重置</button>
+    <span style="width:1px;height:20px;background:var(--border)"></span>
+    <button id="run">▶ 运行</button>
+    <button id="pause">⏸ 暂停</button>
+    <button id="step">单步</button>
+    <label class="small">速度
+      <select id="speed">
+        <option value="1">1×</option>
+        <option value="5" selected>5×</option>
+        <option value="20">20×</option>
+        <option value="60">60×</option>
+      </select>
+    </label>
+    <button id="compare">对比三种配置</button>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>拓扑与暂停依赖 <span id="clock" class="pill">tick 0</span></h2>
+    <canvas id="topo" height="460"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--accent)"></i>交换机</span>
+      <span><i class="dot" style="background:var(--ok)"></i>服务器</span>
+      <span><i class="dot" style="background:var(--warn)"></i>PFC 暂停边</span>
+      <span><i class="dot" style="background:var(--bad)"></i>隔离链路 / 环</span>
+      <span><i class="dot" style="background:var(--purple)"></i>暂停传播根因</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>全局指标</h2>
+    <div class="metrics" id="metrics"></div>
+    <details open><summary>吞吐 / 队列 / 暂停 时序</summary>
+      <canvas id="chart" height="150"></canvas>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>端口 × 优先级 队列占用（入向 / 出向）</h2>
+    <div class="scroll">
+      <table id="queues">
+        <thead><tr><th>设备/端口</th><th>侧</th><th>优先级</th><th>占用</th><th>填充</th>
+        <th>状态</th><th>暂停持续(tick)</th><th>丢弃</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>检测：看门狗 / 死锁隔离</h2>
+    <div class="scroll"><table id="detections">
+      <thead><tr><th>类型</th><th>设备端口</th><th>优先级</th><th>识别时刻</th><th>耗时(μs)</th><th>状态</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <h2 style="margin-top:14px">流量与无辜牵连</h2>
+    <div class="scroll"><table id="flows">
+      <thead><tr><th>流</th><th>路径</th><th>类</th><th>发送</th><th>接收</th><th>丢弃</th>
+      <th>阻塞字节·tick</th><th>无辜牵连</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+
+  <section class="card full">
+    <h2>事件流（暂停/恢复/看门狗/隔离/丢包）</h2>
+    <div class="events" id="events"></div>
+  </section>
+
+  <section class="card full" id="compareCard" style="display:none">
+    <h2>三种缓冲配置对比（同场景同种子，跑满全程）</h2>
+    <table id="compareTable"><thead></thead><tbody></tbody></table>
+  </section>
+</main>
+
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
